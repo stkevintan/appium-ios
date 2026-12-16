@@ -209,10 +209,12 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
                        excludedAttributes:excludedAttributes];
 }
 
+static const CGFloat FBMinEdgeStraddlingVisibleExtent = 20.0;
+
 - (NSDictionary *)fb_accessibilityTree
 {
   id<FBXCElementSnapshot> snapshot = [self fb_standardSnapshot];
-  return [self.class accessibilityInfoForElement:snapshot];
+  return [self.class accessibilityInfoForElement:snapshot screenFrame:snapshot.frame];
 }
 
 + (NSDictionary *)dictionaryForElement:(id<FBXCElementSnapshot>)snapshot
@@ -331,11 +333,38 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
   return [blocks copy];
 }
 
++ (BOOL)fb_isPartiallyVisibleAtScreenEdge:(CGRect)frame screenFrame:(CGRect)screenFrame
+{
+  if (CGRectIsEmpty(frame) || CGRectIsEmpty(screenFrame) || CGRectContainsRect(screenFrame, frame)) {
+    return NO;
+  }
+  CGRect visibleRect = CGRectIntersection(frame, screenFrame);
+  return !CGRectIsNull(visibleRect)
+    && CGRectGetWidth(visibleRect) >= FBMinEdgeStraddlingVisibleExtent
+    && CGRectGetHeight(visibleRect) >= FBMinEdgeStraddlingVisibleExtent;
+}
+
 + (NSDictionary *)accessibilityInfoForElement:(id<FBXCElementSnapshot>)snapshot
+{
+  return [self accessibilityInfoForElement:snapshot screenFrame:snapshot.frame];
+}
+
++ (NSDictionary *)accessibilityInfoForElement:(id<FBXCElementSnapshot>)snapshot
+                                  screenFrame:(CGRect)screenFrame
 {
   FBXCElementSnapshotWrapper *wrappedSnapshot = [FBXCElementSnapshotWrapper ensureWrapped:snapshot];
   BOOL isAccessible = [wrappedSnapshot isWDAccessible];
   BOOL isVisible = [wrappedSnapshot isWDVisible];
+
+  // Apple's AX visibility attribute returns NO for accessible elements whose center
+  // falls outside the screen bounds (for example, horizontal carousel items or pill
+  // chips clipped by the viewport edge), even when a substantial portion is on screen.
+  // Only apply this fallback to elements that actually straddle the screen boundary so
+  // elements hidden behind overlays/sheets inside the viewport remain excluded.
+  if (isAccessible && !isVisible
+      && [self fb_isPartiallyVisibleAtScreenEdge:wrappedSnapshot.wdFrame screenFrame:screenFrame]) {
+    isVisible = YES;
+  }
 
   NSMutableDictionary *info = [[NSMutableDictionary alloc] init];
 
@@ -348,7 +377,7 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
     NSMutableArray *children = [[NSMutableArray alloc] init];
     for (id<FBXCElementSnapshot> childSnapshot in snapshot.children) {
       @autoreleasepool {
-        NSDictionary *childInfo = [self accessibilityInfoForElement:childSnapshot];
+        NSDictionary *childInfo = [self accessibilityInfoForElement:childSnapshot screenFrame:screenFrame];
         if ([childInfo count]) {
           [children addObject: childInfo];
         }

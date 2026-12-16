@@ -20,6 +20,8 @@
                       displaySnapshots:(FBDisplaySnapshotMap *)displaySnapshots
                              recursive:(BOOL)recursive
                     excludedAttributes:(NSSet<NSString *> *)excludedAttributes;
++ (nullable NSDictionary *)accessibilityInfoForElement:(id<FBXCElementSnapshot>)snapshot
+                                           screenFrame:(CGRect)screenFrame;
 @end
 
 @interface XCUIApplicationHelpersTests : XCTestCase
@@ -154,6 +156,60 @@
   }];
   XCTAssertEqual(nodesCount, 4u);
   XCTAssertEqual(customActionsCount, 0u);
+}
+
+- (void)testAccessibilityTreeIncludesEdgeStraddlingPartiallyVisibleElements
+{
+  CGRect screenFrame = CGRectMake(0, 0, 402, 874);
+
+  // Partially visible carousel pill straddling the right edge (106x44pt on screen)
+  FBSnapshotTreeDouble *rightClipped = [self snapshotWithType:XCUIElementTypeButton
+                                                        label:@"Stay on top"
+                                                        frame:CGRectMake(296, 620, 260, 44)
+                                                     children:nil];
+  rightClipped.additionalAttributes[FB_XCAXAIsVisibleAttribute] = @NO;
+
+  // Partially visible pill straddling the left edge (106x44pt on screen)
+  FBSnapshotTreeDouble *leftClipped = [self snapshotWithType:XCUIElementTypeButton
+                                                       label:@"Catch up"
+                                                       frame:CGRectMake(-120, 620, 226, 44)
+                                                    children:nil];
+  leftClipped.additionalAttributes[FB_XCAXAIsVisibleAttribute] = @NO;
+
+  // Element completely inside the screen but marked not visible (e.g. behind a modal) must stay excluded
+  FBSnapshotTreeDouble *occludedInside = [self snapshotWithType:XCUIElementTypeButton
+                                                          label:@"Behind modal"
+                                                          frame:CGRectMake(40, 200, 200, 44)
+                                                       children:nil];
+  occludedInside.additionalAttributes[FB_XCAXAIsVisibleAttribute] = @NO;
+
+  // Element barely peeking by a tiny 5pt sliver must stay excluded
+  FBSnapshotTreeDouble *tinySliver = [self snapshotWithType:XCUIElementTypeButton
+                                                      label:@"Tiny sliver"
+                                                      frame:CGRectMake(397, 620, 120, 44)
+                                                   children:nil];
+  tinySliver.additionalAttributes[FB_XCAXAIsVisibleAttribute] = @NO;
+
+  // Element completely off-screen must stay excluded
+  FBSnapshotTreeDouble *offscreen = [self snapshotWithType:XCUIElementTypeButton
+                                                     label:@"Offscreen"
+                                                     frame:CGRectMake(450, 620, 120, 44)
+                                                  children:nil];
+  offscreen.additionalAttributes[FB_XCAXAIsVisibleAttribute] = @NO;
+
+  FBSnapshotTreeDouble *root = [self snapshotWithType:XCUIElementTypeApplication
+                                                label:@"App"
+                                                frame:screenFrame
+                                             children:@[rightClipped, leftClipped, occludedInside, tinySliver, offscreen]];
+  root.additionalAttributes[FB_XCAXAIsElementAttribute] = @NO;
+
+  NSDictionary *tree = [XCUIApplication accessibilityInfoForElement:root screenFrame:screenFrame];
+  XCTAssertNotNil(tree);
+  XCTAssertNotNil([self findNodeNamed:@"Stay on top" inTree:tree]);
+  XCTAssertNotNil([self findNodeNamed:@"Catch up" inTree:tree]);
+  XCTAssertNil([self findNodeNamed:@"Behind modal" inTree:tree]);
+  XCTAssertNil([self findNodeNamed:@"Tiny sliver" inTree:tree]);
+  XCTAssertNil([self findNodeNamed:@"Offscreen" inTree:tree]);
 }
 
 @end
